@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>بوت النقر والكسب</title>
+    <!-- تحميل Tailwind CSS للتصميم العصري والمُتجاوب -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- خط Inter، مع إعدادات للعرض الأفضل على الهواتف -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0d1117; /* خلفية داكنة */
+            color: #ffffff;
+            /* منع تحديد النص لتجربة لعب أفضل */
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: manipulation; /* تحسين استجابة اللمس */
+        }
+        /* تصميم زر العملة الأساسي ليكون دائرياً ومضيئاً */
+        #coin-tap-area {
+            width: 250px;
+            height: 250px;
+            background: radial-gradient(circle at center, #ffec01, #ff9a00);
+            border: 6px solid #ffd700;
+            box-shadow: 0 0 20px rgba(255, 215, 0, 0.7), 0 0 10px rgba(255, 154, 0, 0.5) inset;
+            transition: transform 0.1s ease-out;
+            cursor: pointer;
+            outline: none;
+        }
+        #coin-tap-area:active {
+            transform: scale(0.95);
+        }
+        .coin-popup {
+            position: absolute;
+            font-weight: bold;
+            color: #ffd700;
+            opacity: 0;
+            pointer-events: none;
+            animation: floatUp 0.8s ease-out forwards;
+        }
+        @keyframes floatUp {
+            0% { transform: translateY(0); opacity: 1; font-size: 1.5rem; }
+            100% { transform: translateY(-50px); opacity: 0; font-size: 2rem; }
+        }
+        /* لتصميم زر الترقية */
+        .upgrade-card {
+            transition: all 0.2s ease;
+        }
+        .upgrade-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 15px rgba(255, 154, 0, 0.2);
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center p-4">
+
+    <!-- شاشة التحميل (تُعرض حتى يتم تحميل بيانات المستخدم) -->
+    <div id="loading-screen" class="absolute inset-0 flex items-center justify-center bg-[#0d1117] z-50">
+        <div class="text-yellow-400 text-2xl animate-pulse">جاري تحميل اللعبة...</div>
+    </div>
+
+    <!-- رأس التطبيق - إحصائيات العملات -->
+    <header id="stats-area" class="w-full max-w-lg mb-8 text-center" style="display: none;">
+        <div class="mb-4">
+            <p class="text-sm text-gray-400">الرصيد الحالي:</p>
+            <div class="flex justify-center items-center">
+                <span id="coins-display" class="text-6xl font-extrabold text-yellow-300 drop-shadow-lg">0</span>
+                <span class="text-4xl ml-2">💰</span>
+            </div>
+        </div>
+        <div class="flex justify-around bg-gray-800/50 p-3 rounded-xl border border-gray-700/50">
+            <div>
+                <p class="text-sm text-gray-400">الربح بالساعة:</p>
+                <p id="income-rate-display" class="text-xl font-bold text-green-400">0.00 /س</p>
+            </div>
+            <div>
+                <p class="text-sm text-gray-400">معرّف الجلسة:</p>
+                <!-- في وضع عدم الاتصال، نستخدم معرف عشوائي لتمييز اللاعب (لا يستخدم للتخزين) -->
+                <p id="user-id-display" class="text-xs font-mono text-gray-300 truncate w-32 mx-auto">وضع_غير_متصل</p>
+            </div>
+        </div>
+    </header>
+
+    <!-- منطقة النقر الرئيسية -->
+    <main id="game-area" class="flex-grow flex flex-col items-center justify-center" style="display: none;">
+        <div id="coin-tap-area" class="rounded-full flex items-center justify-center relative shadow-xl transform active:scale-95" ontouchstart="tapCoin(event)" onclick="tapCoin(event)">
+            <span class="text-8xl">🐹</span>
+        </div>
+    </main>
+
+    <!-- شاشة الترقيات (شريط التنقل) -->
+    <section id="upgrades-section" class="w-full max-w-lg mt-8" style="display: none;">
+        <h2 class="text-2xl font-bold mb-4 text-center">الترقيات لزيادة الربح السلبي</h2>
+        <div id="upgrades-list" class="space-y-3">
+            <!-- سيتم إنشاء بطاقات الترقيات هنا بواسطة JavaScript -->
+        </div>
+    </section>
+
+    <!-- منطقة الرسائل المنبثقة (بديل لـ alert) -->
+    <div id="message-box" class="fixed bottom-4 left-1/2 transform -translate-x-1/2 p-3 bg-red-600 text-white rounded-lg shadow-2xl z-50 hidden transition-opacity duration-300"></div>
+
+    <script type="text/javascript">
+        // =====================================================================
+        // الكود لا يتصل بأي قاعدة بيانات خارجية الآن (Firebase محذوفة).
+        // يتم استخدام localStorage لحفظ البيانات محلياً.
+        // =====================================================================
+
+        const STORAGE_KEY = 'clickerGameData';
+        
+        let gameData = {
+            coins: 0,
+            incomeRate: 0, // الربح السلبي في الثانية
+            lastUpdate: Date.now(),
+            tapPower: 1,
+            upgrades: {}
+        };
+        
+        // قائمة الترقيات المتاحة
+        const UPGRADES_CONFIG = {
+            'mine_level_1': { name: 'عمال المناجم الجدد', baseCost: 100, incomeBoost: 0.05, level: 0 },
+            'marketing_boost': { name: 'حملة تسويق', baseCost: 500, incomeBoost: 0.2, level: 0 },
+            'server_farm': { name: 'مزرعة خوادم', baseCost: 2000, incomeBoost: 0.8, level: 0 }
+        };
+
+        // دالة عرض الرسائل المنبثقة (بديل لـ alert)
+        function showMessage(text, isError = false) {
+            const messageBox = document.getElementById('message-box');
+            messageBox.textContent = text;
+            messageBox.className = `fixed bottom-4 left-1/2 transform -translate-x-1/2 p-3 text-white rounded-xl shadow-2xl z-50 transition-opacity duration-300 ${isError ? 'bg-red-600' : 'bg-green-600'}`;
+            messageBox.style.display = 'block';
+            setTimeout(() => {
+                messageBox.style.opacity = '0';
+                setTimeout(() => {
+                    messageBox.style.display = 'none';
+                    messageBox.style.opacity = '1'; 
+                }, 300);
+            }, 2000);
+        }
+
+        // دالة حساب تكلفة الترقية (تكلفة متزايدة)
+        function getUpgradeCost(upgradeKey) {
+            const config = UPGRADES_CONFIG[upgradeKey];
+            const currentLevel = gameData.upgrades[upgradeKey] || config.level;
+            return Math.floor(config.baseCost * Math.pow(1.5, currentLevel));
+        }
+
+        // دالة عرض الترقيات في الواجهة
+        function renderUpgrades() {
+            const listElement = document.getElementById('upgrades-list');
+            listElement.innerHTML = ''; 
+
+            Object.entries(UPGRADES_CONFIG).forEach(([key, config]) => {
+                const currentLevel = gameData.upgrades[key] || 0;
+                const cost = getUpgradeCost(key);
+                const nextIncome = (config.incomeBoost * 60 * 60).toFixed(2); // أرباح بالساعة
+
+                const cardHtml = `
+                    <div class="upgrade-card flex justify-between items-center p-4 bg-gray-800 rounded-xl border border-gray-700 shadow-lg ${gameData.coins >= cost ? 'hover:bg-gray-700/70 cursor-pointer' : 'opacity-50 cursor-not-allowed'}"
+                         onclick="buyUpgrade('${key}')" data-cost="${cost}">
+                        <div class="flex-grow">
+                            <h3 class="text-lg font-semibold text-yellow-300">${config.name} (المستوى ${currentLevel})</h3>
+                            <p class="text-sm text-gray-400">يزيد الربح السلبي بمقدار ${nextIncome} /س</p>
+                        </div>
+                        <button class="bg-blue-600 text-white font-bold py-2 px-4 rounded-full shadow-md hover:bg-blue-700 transition duration-150 transform hover:scale-105"
+                                ${gameData.coins < cost ? 'disabled' : ''}>
+                            شراء بـ ${cost.toLocaleString()} 💰
+                        </button>
+                    </div>
+                `;
+                listElement.innerHTML += cardHtml;
+            });
+        }
+
+        // دالة تحديث اللعبة لحساب الأرباح السلبية وحفظها
+        function updateGame() {
+            const now = Date.now();
+            const timeElapsed = (now - gameData.lastUpdate) / 1000; // الوقت المنقضي بالثواني
+
+            // حساب العملات المكتسبة من الربح السلبي
+            const passiveCoins = timeElapsed * gameData.incomeRate;
+            gameData.coins += passiveCoins;
+            gameData.lastUpdate = now;
+
+            // تحديث الواجهة
+            document.getElementById('coins-display').textContent = Math.floor(gameData.coins).toLocaleString();
+            document.getElementById('income-rate-display').textContent = (gameData.incomeRate * 60 * 60).toFixed(2).toLocaleString() + ' /س';
+            
+            // تحديث حالة الترقيات
+            renderUpgrades();
+
+            // حفظ حالة اللعبة في localStorage (يحدث كل ثانية مع الـ setInterval)
+            saveGame(); 
+        }
+
+        // دالة تحميل حالة اللعبة من localStorage
+        function loadGame() {
+            const storedData = localStorage.getItem(STORAGE_KEY);
+            if (storedData) {
+                const loadedData = JSON.parse(storedData);
+                // استرجاع البيانات مع تحويل lastUpdate إلى رقم
+                gameData.coins = loadedData.coins || 0;
+                gameData.incomeRate = loadedData.incomeRate || 0;
+                // يجب التأكد من أن lastUpdate هو رقم
+                gameData.lastUpdate = Number(loadedData.lastUpdate) || Date.now();
+                gameData.tapPower = loadedData.tapPower || 1;
+                gameData.upgrades = loadedData.upgrades || {};
+                
+                // حساب الأرباح التي فاتت أثناء غياب المستخدم
+                const timeAway = (Date.now() - gameData.lastUpdate) / 1000;
+                if (timeAway > 0) {
+                    const missedCoins = timeAway * gameData.incomeRate;
+                    gameData.coins += missedCoins;
+                    showMessage(`عادت اللعبة! كسبت ${Math.floor(missedCoins).toLocaleString()} 💰 أثناء غيابك.`, false);
+                }
+
+                console.log("Game state loaded from localStorage.");
+            } else {
+                console.log("No game data found in localStorage, starting new game.");
+                saveGame(); // حفظ البيانات الافتراضية
+            }
+        }
+        
+        // دالة حفظ حالة اللعبة بالكامل في localStorage
+        function saveGame() {
+            // نستخدم JSON.stringify لحفظ الكائن كنص
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(gameData));
+        }
+        
+        // دالة النقر
+        window.tapCoin = function(event) {
+            // 1. تحديث العملات محليًا
+            gameData.coins += gameData.tapPower;
+            document.getElementById('coins-display').textContent = Math.floor(gameData.coins).toLocaleString();
+
+            // 2. إنشاء تأثير النقر المنبثق
+            const coinTapArea = document.getElementById('coin-tap-area');
+            const rect = coinTapArea.getBoundingClientRect();
+            
+            let clientX, clientY;
+            if (event.touches && event.touches.length > 0) {
+                clientX = event.touches[0].clientX;
+                clientY = event.touches[0].clientY;
+            } else {
+                clientX = event.clientX;
+                clientY = event.clientY;
+            }
+
+            const popup = document.createElement('div');
+            popup.className = 'coin-popup';
+            popup.textContent = `+${gameData.tapPower}`;
+            
+            const xOffset = clientX - rect.left - (popup.offsetWidth / 2) + (Math.random() - 0.5) * 40;
+            const yOffset = clientY - rect.top - (popup.offsetHeight / 2) + (Math.random() - 0.5) * 40;
+            
+            popup.style.left = `${xOffset}px`;
+            popup.style.top = `${yOffset}px`;
+            
+            coinTapArea.appendChild(popup);
+            
+            popup.addEventListener('animationend', () => {
+                popup.remove();
+            });
+
+            // 3. يتم حفظ اللعبة تلقائياً في دالة updateGame
+        }
+
+        // دالة شراء ترقية
+        window.buyUpgrade = function(upgradeKey) {
+            const cost = getUpgradeCost(upgradeKey);
+            const config = UPGRADES_CONFIG[upgradeKey];
+            const currentLevel = gameData.upgrades[upgradeKey] || 0;
+
+            if (gameData.coins < cost) {
+                showMessage(`لا يوجد لديك ${cost.toLocaleString()} 💰 لشراء ${config.name}.`, true);
+                return;
+            }
+
+            // 1. تحديث البيانات محليًا
+            gameData.coins -= cost;
+            gameData.incomeRate += config.incomeBoost;
+            gameData.upgrades[upgradeKey] = currentLevel + 1;
+            gameData.lastUpdate = Date.now(); 
+
+            // 2. تحديث الواجهة على الفور
+            document.getElementById('coins-display').textContent = Math.floor(gameData.coins).toLocaleString();
+            renderUpgrades();
+            showMessage(`تمت ترقية ${config.name} إلى المستوى ${currentLevel + 1}!`);
+
+            // 3. يتم حفظ اللعبة تلقائياً في دالة updateGame
+        }
+
+        // دالة بدء تشغيل اللعبة
+        function initializeGame() {
+            // 1. تحميل البيانات من localStorage
+            loadGame();
+
+            // 2. إخفاء شاشة التحميل وعرض اللعبة
+            document.getElementById('loading-screen').style.display = 'none';
+            document.getElementById('stats-area').style.display = 'block';
+            document.getElementById('game-area').style.display = 'flex';
+            document.getElementById('upgrades-section').style.display = 'block';
+
+            // 3. بدء حلقة التحديث لحساب الربح السلبي كل ثانية
+            updateGame(); // تحديث أولي
+            setInterval(updateGame, 1000); 
+        }
+
+        // بدء التشغيل عند تحميل النافذة
+        window.onload = initializeGame;
+    </script>
+</body>
+</html>
+
